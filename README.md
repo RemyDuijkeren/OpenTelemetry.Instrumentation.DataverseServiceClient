@@ -98,18 +98,8 @@ for more details about each attribute:
 * `server.address`
 * `server.port`
 
-Column values in creates and updates, and filter values in FetchXML, are replaced with a `?` in `db.statement`, because
-they can be personal data. Record ids are kept. To record the values as well:
-
-```csharp
-builder.AddDataverseServiceClientInstrumentation(recordStatementValues: true)
-
-// or when you create the decorator manually
-new OpenTelemetryServiceClientDecorator(serviceClient, recordStatementValues: true)
-```
-
-A failed call sets the status of the activity to error, sets `error.type` and adds an `exception` event. The exception
-message is recorded as Dataverse returned it.
+A failed call sets the status of the activity to error, sets `error.type` and adds an `exception` event. The `db.statement`
+contains the real column and filter values, and the exception is recorded in full.
 
 Application Insights example:
 

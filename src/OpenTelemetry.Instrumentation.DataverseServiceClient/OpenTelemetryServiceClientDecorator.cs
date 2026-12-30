@@ -10,7 +10,6 @@ namespace OpenTelemetry.Instrumentation.DataverseServiceClient;
 public class OpenTelemetryServiceClientDecorator : IOrganizationServiceAsync2
 {
     readonly IOrganizationService _service;
-    readonly bool _recordStatementValues;
     internal ServiceClient? InternalServiceClient => _service as ServiceClient;
     IOrganizationService Service => _service;
     IOrganizationServiceAsync ServiceAsync => _service as IOrganizationServiceAsync ??
@@ -23,24 +22,14 @@ public class OpenTelemetryServiceClientDecorator : IOrganizationServiceAsync2
     /// <param name="serviceClient">The instance of <see cref="IOrganizationService"/> that will be decorated.</param>
     /// <exception cref="ArgumentNullException">When <paramref name="serviceClient"/> is null.</exception>
     public OpenTelemetryServiceClientDecorator(IOrganizationService? serviceClient)
-        : this(serviceClient, recordStatementValues: false)
-    {
-    }
-
-    /// <summary>Decorator for the <see cref="IOrganizationServiceAsync2" /> interface that adds OpenTelemetry instrumentation.</summary>
-    /// <param name="serviceClient">The instance of <see cref="IOrganizationService"/> that will be decorated.</param>
-    /// <param name="recordStatementValues">True to record column and filter values in the statement, which can be personal data. By default they are replaced with a <c>?</c>.</param>
-    /// <exception cref="ArgumentNullException">When <paramref name="serviceClient"/> is null.</exception>
-    public OpenTelemetryServiceClientDecorator(IOrganizationService? serviceClient, bool recordStatementValues)
     {
         _service = serviceClient ?? throw new ArgumentNullException(nameof(serviceClient));
-        _recordStatementValues = recordStatementValues;
     }
 
     /// <inheritdoc />
     public Guid Create(Entity entity) =>
         Trace(
-            () => Service.StartDataverseActivity(entity, entity?.ToInsertStatement(_recordStatementValues)),
+            () => Service.StartDataverseActivity(entity, entity?.ToInsertStatement()),
             activity =>
             {
                 Guid id = Service.Create(entity);
@@ -57,7 +46,7 @@ public class OpenTelemetryServiceClientDecorator : IOrganizationServiceAsync2
     /// <inheritdoc />
     public void Update(Entity entity) =>
         Trace(
-            () => Service.StartDataverseActivity(entity, entity?.ToUpdateStatement(_recordStatementValues)),
+            () => Service.StartDataverseActivity(entity, entity?.ToUpdateStatement()),
             () => Service.Update(entity));
 
     /// <inheritdoc />
@@ -93,7 +82,7 @@ public class OpenTelemetryServiceClientDecorator : IOrganizationServiceAsync2
     /// <inheritdoc />
     public Task<Guid> CreateAsync(Entity entity) =>
         TraceAsync(
-            () => ServiceAsync.StartDataverseActivity(entity, entity?.ToInsertStatement(_recordStatementValues)),
+            () => ServiceAsync.StartDataverseActivity(entity, entity?.ToInsertStatement()),
             async activity =>
             {
                 Guid id = await ServiceAsync.CreateAsync(entity).ConfigureAwait(false);
@@ -110,7 +99,7 @@ public class OpenTelemetryServiceClientDecorator : IOrganizationServiceAsync2
     /// <inheritdoc />
     public Task UpdateAsync(Entity entity) =>
         TraceAsync(
-            () => ServiceAsync.StartDataverseActivity(entity, entity?.ToUpdateStatement(_recordStatementValues)),
+            () => ServiceAsync.StartDataverseActivity(entity, entity?.ToUpdateStatement()),
             () => ServiceAsync.UpdateAsync(entity));
 
     /// <inheritdoc />
@@ -146,7 +135,7 @@ public class OpenTelemetryServiceClientDecorator : IOrganizationServiceAsync2
     /// <inheritdoc />
     public Task<Guid> CreateAsync(Entity entity, CancellationToken cancellationToken) =>
         TraceAsync(
-            () => ServiceAsync2.StartDataverseActivity(entity, entity?.ToInsertStatement(_recordStatementValues)),
+            () => ServiceAsync2.StartDataverseActivity(entity, entity?.ToInsertStatement()),
             async activity =>
             {
                 Guid id = await ServiceAsync2.CreateAsync(entity, cancellationToken).ConfigureAwait(false);
@@ -157,7 +146,7 @@ public class OpenTelemetryServiceClientDecorator : IOrganizationServiceAsync2
     /// <inheritdoc />
     public Task<Entity> CreateAndReturnAsync(Entity entity, CancellationToken cancellationToken) =>
         TraceAsync(
-            () => ServiceAsync2.StartDataverseActivity(entity, entity?.ToInsertStatement(_recordStatementValues)),
+            () => ServiceAsync2.StartDataverseActivity(entity, entity?.ToInsertStatement()),
             async activity =>
             {
                 Entity createdEntity = await ServiceAsync2.CreateAndReturnAsync(entity, cancellationToken).ConfigureAwait(false);
@@ -174,7 +163,7 @@ public class OpenTelemetryServiceClientDecorator : IOrganizationServiceAsync2
     /// <inheritdoc />
     public Task UpdateAsync(Entity entity, CancellationToken cancellationToken) =>
         TraceAsync(
-            () => ServiceAsync2.StartDataverseActivity(entity, entity?.ToUpdateStatement(_recordStatementValues)),
+            () => ServiceAsync2.StartDataverseActivity(entity, entity?.ToUpdateStatement()),
             () => ServiceAsync2.UpdateAsync(entity, cancellationToken));
 
     /// <inheritdoc />
@@ -240,11 +229,7 @@ public class OpenTelemetryServiceClientDecorator : IOrganizationServiceAsync2
             case QueryByAttribute queryByAttribute:
                 return Service.StartDataverseActivity(queryByAttribute.EntityName, operation: operation);
             case FetchExpression fetchExpression:
-                Activity? activity = Service.StartDataverseActivity(operation: operation);
-                // Set after the start, so the query is only parsed when someone is listening
-                activity?.SetTag(ActivityTags.DbStatement,
-                    _recordStatementValues ? fetchExpression.Query : EntityExtensions.RedactFetchXml(fetchExpression.Query));
-                return activity;
+                return Service.StartDataverseActivity(statement: fetchExpression.Query, operation: operation);
             default:
                 return null;
         }

@@ -102,53 +102,6 @@ public class GivenAnyCall_WhenTraced
         ShouldHaveRecordedError(stopped);
     }
 
-    const string FetchXml =
-        "<fetch paging-cookie=\"last='Jane Doe'\"><!-- Jane Doe --><entity name=\"contact\"><attribute name=\"fullname\" /><filter>" +
-        "<condition attribute=\"fullname\" operator=\"eq\" value=\"Jane Doe\" />" +
-        "<condition attribute=\"accountid\" operator=\"in\"><value uiname=\"Jane Doe\">Jane Doe</value></condition>" +
-        "</filter></entity></fetch>";
-
-    const string RedactedFetchXml =
-        "<fetch paging-cookie=\"?\"><entity name=\"contact\"><attribute name=\"fullname\" /><filter>" +
-        "<condition attribute=\"fullname\" operator=\"eq\" value=\"?\" />" +
-        "<condition attribute=\"accountid\" operator=\"in\"><value uiname=\"?\">?</value></condition>" +
-        "</filter></entity></fetch>";
-
-    [Theory]
-    [InlineData(FetchXml, false, RedactedFetchXml)]
-    [InlineData(FetchXml, true, FetchXml)]
-    [InlineData("<fetch>Jane Doe", false, null)]
-    public void RecordFetchXmlValuesOnlyWhenAsked(string fetchXml, bool recordStatementValues, string? expected)
-    {
-        // Arrange
-        var stopped = new List<Activity>();
-        using var listener = Listen(stopped);
-        var decorator = new OpenTelemetryServiceClientDecorator(NullServiceClient.Instance, recordStatementValues);
-
-        // Act
-        decorator.RetrieveMultiple(new FetchExpression(fetchXml));
-
-        // Assert
-        stopped.Should().ContainSingle().Which.GetTagItem(ActivityTags.DbStatement).Should().Be(expected);
-    }
-
-    [Theory]
-    [InlineData(false, "INSERT INTO contact (fullname) VALUES (?)")]
-    [InlineData(true, "INSERT INTO contact (fullname) VALUES ('Jane Doe')")]
-    public void RecordColumnValuesOnlyWhenAsked(bool recordStatementValues, string expected)
-    {
-        // Arrange
-        var stopped = new List<Activity>();
-        using var listener = Listen(stopped);
-        var decorator = new OpenTelemetryServiceClientDecorator(NullServiceClient.Instance, recordStatementValues);
-
-        // Act
-        decorator.Create(new Entity("contact") { ["fullname"] = "Jane Doe" });
-
-        // Assert
-        stopped.Should().ContainSingle().Which.GetTagItem(ActivityTags.DbStatement).Should().Be(expected);
-    }
-
     static void ShouldHaveRecordedError(List<Activity> stopped)
     {
         Activity activity = stopped.Should().ContainSingle().Subject;

@@ -22,7 +22,7 @@ public class EntityExtensionsTests
         };
 
         // Act
-        var result = entity.ToInsertStatement(includeValues: true);
+        var result = entity.ToInsertStatement();
 
         // Assert
         result.Should().Be($"INSERT INTO testentity (attribute1, attribute2, attribute3, attribute4, attribute5) VALUES ('Value1', 42, 0.5, TRUE, 'Value5')");
@@ -56,7 +56,7 @@ public class EntityExtensionsTests
         };
 
         // Act
-        var result = entity.ToInsertStatement(includeValues: true);
+        var result = entity.ToInsertStatement();
 
         // Assert
         result.Should().Be($"INSERT INTO testentity (attribute1, attribute2, attribute3) VALUES (NULL, 'Value2', NULL)");
@@ -92,7 +92,7 @@ public class EntityExtensionsTests
         };
 
         // Act
-        var result = entity.ToUpdateStatement(includeValues: true);
+        var result = entity.ToUpdateStatement();
 
         // Assert
         result.Should().Be($"UPDATE testentity SET attribute1 = 'Value1', attribute2 = 42, attribute3 = 0.5, attribute4 = TRUE, attribute5 = 'Value5' WHERE testentityid = '{entity.Id.ToString()}'");
@@ -126,7 +126,7 @@ public class EntityExtensionsTests
         };
 
         // Act
-        var result = entity.ToUpdateStatement(includeValues: true);
+        var result = entity.ToUpdateStatement();
 
         // Assert
         result.Should().Be($"UPDATE testentity SET attribute1 = NULL, attribute2 = 'Value2', attribute3 = NULL WHERE testentityid = '{entity.Id.ToString()}'");
@@ -143,17 +143,6 @@ public class EntityExtensionsTests
 
         // Assert
         result.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void ReturnsStatementsWithPlaceholders_ByDefault()
-    {
-        // Arrange
-        var entity = new Entity("Contact", Guid.NewGuid()) { ["FullName"] = "Jane Doe", ["Age"] = 42, ["Nickname"] = null };
-
-        // Act & Assert
-        entity.ToInsertStatement().Should().Be("INSERT INTO contact (fullname, age, nickname) VALUES (?, ?, ?)");
-        entity.ToUpdateStatement().Should().Be($"UPDATE contact SET fullname = ?, age = ?, nickname = ? WHERE contactid = '{entity.Id}'");
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 ﻿using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.PowerPlatform.Dataverse.Client;
@@ -356,6 +357,76 @@ public class AddDataverseServiceClientInstrumentation
         using var serviceProvider = services.BuildServiceProvider();
         serviceProvider.GetRequiredService<TracerProvider>();
         logs.Warnings.Should().BeEmpty();
+    }
+
+    static readonly Dictionary<string, Action<IServiceCollection, DisposableService>> s_registrations = new()
+    {
+        ["singleton instance"] = (services, client) => services.AddSingleton<IOrganizationService>(client),
+        ["singleton factory"] = (services, client) => services.AddSingleton<IOrganizationService>(_ => client),
+        ["scoped factory"] = (services, client) => services.AddScoped<IOrganizationService>(_ => client),
+        ["transient factory"] = (services, client) => services.AddTransient<IOrganizationService>(_ => client),
+        ["scoped type"] = (services, client) => services.AddSingleton(client.Counter).AddScoped<IOrganizationService, DisposableService>(),
+        ["forwarded"] = (services, client) => services
+            .AddSingleton<IOrganizationServiceAsync2>(_ => client)
+            .AddSingleton<IOrganizationService>(sp => sp.GetRequiredService<IOrganizationServiceAsync2>()),
+    };
+
+    public static IEnumerable<object[]> Registrations => s_registrations.Keys.Select(name => new object[] { name });
+
+    [Theory]
+    [MemberData(nameof(Registrations))]
+    public void DisposeServiceLikeWithoutInstrumentation(string registration)
+    {
+        CountDisposals(registration, instrumented: true).Should().Be(CountDisposals(registration, instrumented: false));
+    }
+
+    static (int AfterScope, int AfterProvider) CountDisposals(string registration, bool instrumented)
+    {
+        var counter = new DisposalCounter();
+        var services = new ServiceCollection();
+        s_registrations[registration](services, new DisposableService(counter));
+        if (instrumented)
+            services.AddOpenTelemetry().WithTracing(builder => builder.AddDataverseServiceClientInstrumentation());
+
+        int afterScope;
+        using (var serviceProvider = services.BuildServiceProvider())
+        {
+            using (var scope = serviceProvider.CreateScope())
+                scope.ServiceProvider.GetRequiredService<IOrganizationService>().Delete("account", Guid.Empty);
+            afterScope = counter.Count;
+        }
+
+        return (afterScope, counter.Count);
+    }
+
+    public class DisposalCounter
+    {
+        public int Count { get; set; }
+    }
+
+    class DisposableService : NullServiceClient, IOrganizationServiceAsync2, IDisposable
+    {
+        public DisposableService(DisposalCounter counter) => Counter = counter;
+        public DisposalCounter Counter { get; }
+        public void Dispose() => Counter.Count++;
+
+        public Task<Guid> CreateAsync(Entity entity) => throw new NotSupportedException();
+        public Task<Guid> CreateAsync(Entity entity, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<Entity> CreateAndReturnAsync(Entity entity, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<Entity> RetrieveAsync(string entityName, Guid id, ColumnSet columnSet) => throw new NotSupportedException();
+        public Task<Entity> RetrieveAsync(string entityName, Guid id, ColumnSet columnSet, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task UpdateAsync(Entity entity) => throw new NotSupportedException();
+        public Task UpdateAsync(Entity entity, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task DeleteAsync(string entityName, Guid id) => throw new NotSupportedException();
+        public Task DeleteAsync(string entityName, Guid id, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<OrganizationResponse> ExecuteAsync(OrganizationRequest request) => throw new NotSupportedException();
+        public Task<OrganizationResponse> ExecuteAsync(OrganizationRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<EntityCollection> RetrieveMultipleAsync(QueryBase query) => throw new NotSupportedException();
+        public Task<EntityCollection> RetrieveMultipleAsync(QueryBase query, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task AssociateAsync(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) => throw new NotSupportedException();
+        public Task AssociateAsync(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task DisassociateAsync(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) => throw new NotSupportedException();
+        public Task DisassociateAsync(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     class ServiceWithDependency : NullServiceClient
