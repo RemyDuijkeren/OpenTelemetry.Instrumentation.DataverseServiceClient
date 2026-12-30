@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.PowerPlatform.Dataverse.Client;
 using Microsoft.Xrm.Sdk;
 using OpenTelemetry.Trace;
@@ -13,87 +14,98 @@ public static class DataverseServiceClientTracerProviderBuilderExtensions
     /// <returns>The supplied <see cref="TracerProviderBuilder"/> for chaining.</returns>
     /// <remarks>
     /// This method adds Dataverse <see cref="ActivitySource"/> to the <see cref="TracerProviderBuilder"/> and
-    /// replaces any registered <see cref="IOrganizationService"/>, <see cref="IOrganizationServiceAsync"/> or
+    /// replaces any already registered <see cref="IOrganizationService"/>, <see cref="IOrganizationServiceAsync"/> or
     /// <see cref="IOrganizationServiceAsync2"/> by decorating it with the <see cref="OpenTelemetryServiceClientDecorator"/>.
+    /// Call it after registering the service client: later registrations and keyed services are not decorated, for which a warning is logged.
     /// </remarks>
-    public static TracerProviderBuilder AddDataverseServiceClientInstrumentation(this TracerProviderBuilder builder)
+    public static TracerProviderBuilder AddDataverseServiceClientInstrumentation(this TracerProviderBuilder builder) =>
+        builder.AddDataverseServiceClientInstrumentation(recordStatementValues: false);
+
+    /// <summary>Adds Dataverse Service Client instrumentation to the <see cref="TracerProviderBuilder"/>.</summary>
+    /// <param name="builder">The <see cref="TracerProviderBuilder"/> to add the instrumentation to.</param>
+    /// <param name="recordStatementValues">True to record column and filter values in the statement, which can be personal data. By default they are replaced with a <c>?</c>.</param>
+    /// <returns>The supplied <see cref="TracerProviderBuilder"/> for chaining.</returns>
+    /// <remarks>
+    /// This method adds Dataverse <see cref="ActivitySource"/> to the <see cref="TracerProviderBuilder"/> and
+    /// replaces any already registered <see cref="IOrganizationService"/>, <see cref="IOrganizationServiceAsync"/> or
+    /// <see cref="IOrganizationServiceAsync2"/> by decorating it with the <see cref="OpenTelemetryServiceClientDecorator"/>.
+    /// Call it after registering the service client: later registrations and keyed services are not decorated, for which a warning is logged.
+    /// </remarks>
+    public static TracerProviderBuilder AddDataverseServiceClientInstrumentation(this TracerProviderBuilder builder, bool recordStatementValues)
     {
         builder.AddSource(ServiceClientExtensions.DataverseTracer.Name);
 
         builder.ConfigureServices(services =>
         {
-            ReplaceOrganizationServiceRegistration<IOrganizationServiceAsync2>(services);
-            ReplaceOrganizationServiceRegistration<IOrganizationServiceAsync>(services);
-            ReplaceOrganizationServiceRegistration<IOrganizationService>(services);
+            DecorateOrganizationServices(services, recordStatementValues);
+
+            if (builder is IDeferredTracerProviderBuilder deferredBuilder)
+                deferredBuilder.Configure((serviceProvider, _) => WarnAboutUntracedServices(services, serviceProvider));
         });
 
         return builder;
     }
 
-    /// <summary>Replaces the registration of the organization service with the specified type, by decorating it with the <see cref="OpenTelemetryServiceClientDecorator"/>.</summary>
-    /// <typeparam name="TService">The type of service to replace which at least implements <see cref="IOrganizationService"/>.</typeparam>
-    /// <param name="services">The service collection.</param>
-    /// <remarks>
-    /// This method removes the original registration of the specified service type, and adds a new registration that decorates the original service with the
-    /// <see cref="OpenTelemetryServiceClientDecorator"/>. The original registration must be present in the service collection.
-    /// The lifetime of the new registration matches the lifetime of the original registration.
-    /// </remarks>
-    static void ReplaceOrganizationServiceRegistration<TService>(IServiceCollection services)
-        where TService : class, IOrganizationService
+    /// <summary>Replaces every organization service registration, in place and with the same lifetime, by one that decorates it with the <see cref="OpenTelemetryServiceClientDecorator"/>.</summary>
+    static void DecorateOrganizationServices(IServiceCollection services, bool recordStatementValues)
     {
-        ServiceDescriptor? originalServiceDescriptor = services.FirstOrDefault(descriptor => descriptor.ServiceType == typeof(TService));
-        if (originalServiceDescriptor == null) return;
-
-        services.Remove(originalServiceDescriptor);
-
-        switch (originalServiceDescriptor.Lifetime)
+        for (var i = 0; i < services.Count; i++)
         {
-            case ServiceLifetime.Singleton:
-                services.AddSingleton(DecoratorImplementationFactory<TService>(originalServiceDescriptor));
-                break;
-            case ServiceLifetime.Scoped:
-                services.AddScoped(DecoratorImplementationFactory<TService>(originalServiceDescriptor));
-                break;
-            case ServiceLifetime.Transient:
-                services.AddTransient(DecoratorImplementationFactory<TService>(originalServiceDescriptor));
-                break;
-            default:
-                throw new ArgumentOutOfRangeException($"Unexpected ServiceLifetime {originalServiceDescriptor.Lifetime}");
+            ServiceDescriptor original = services[i];
+            // shortcut: keyed services are not traced, decorate them once the minimum OpenTelemetry version brings in DependencyInjection 8 or higher
+            if (!IsOrganizationService(original) || IsKeyed(original) || original is DecoratedServiceDescriptor) continue;
+
+            services[i] = new DecoratedServiceDescriptor(original.ServiceType, serviceProvider => Decorate(original, serviceProvider, recordStatementValues), original.Lifetime);
         }
     }
 
-    /// <summary>Factory method implementation that returns the given <typeparamref name="TService"/>, by decoration it with the <see cref="OpenTelemetryServiceClientDecorator"/>.</summary>
-    /// <typeparam name="TService">The type of service for which the decorator implementation is created which at least implements <see cref="IOrganizationService"/>.</typeparam>
-    /// <param name="originalServiceDescriptor">The original service descriptor of <typeparamref name="TService"/>.</param>
-    /// <returns>A factory delegate that creates the decorator implementation that can be used to add services to <see cref="IServiceCollection"/>.</returns>
-    /// <exception cref="InvalidOperationException">Thrown when the <paramref name="originalServiceDescriptor"/> is null.</exception>
-    static Func<IServiceProvider, TService> DecoratorImplementationFactory<TService>(ServiceDescriptor originalServiceDescriptor)
-        where TService : class, IOrganizationService => serviceProvider =>
+    static object Decorate(ServiceDescriptor original, IServiceProvider serviceProvider, bool recordStatementValues)
     {
-        TService originalService = GetOriginalService<TService>(originalServiceDescriptor, serviceProvider) ??
-                                   throw new InvalidOperationException($"Could not create original service client instance of type {typeof(TService)}!");
+        var service = original.ImplementationInstance ??
+                      original.ImplementationFactory?.Invoke(serviceProvider) ??
+                      ActivatorUtilities.CreateInstance(serviceProvider, original.ImplementationType!);
 
-        return new OpenTelemetryServiceClientDecorator(originalService) as TService ??
-               throw new InvalidOperationException($"Could not create {typeof(OpenTelemetryServiceClientDecorator)} instance decorating original service client instance of type {typeof(TService)}!");
-    };
+        // Already decorated when the registration forwards to another decorated one. Decorating again would trace every call twice.
+        return service as OpenTelemetryServiceClientDecorator ??
+               new OpenTelemetryServiceClientDecorator((IOrganizationService)service, recordStatementValues);
+    }
 
-    /// <summary>Gets the original service client instance of type <typeparamref name="TService"/> from the provided service descriptor and service provider.</summary>
-    /// <typeparam name="TService">The type of the original service client which at least implements <see cref="IOrganizationService"/>.</typeparam>
-    /// <param name="originalServiceDescriptor">The service descriptor containing information about creating the original service client.</param>
-    /// <param name="serviceProvider">The service provider used to instantiate the original service client.</param>
-    /// <returns>The original service client instance of type <typeparamref name="TService"/>, or null if it could not be created.</returns>
-    static TService? GetOriginalService<TService>(ServiceDescriptor originalServiceDescriptor, IServiceProvider serviceProvider)
-        where TService : class, IOrganizationService
+    static void WarnAboutUntracedServices(IServiceCollection services, IServiceProvider serviceProvider)
     {
-        if (originalServiceDescriptor.ImplementationInstance != null)
-            return (TService)originalServiceDescriptor.ImplementationInstance;
+        foreach (ServiceDescriptor descriptor in services.Where(IsOrganizationService))
+        {
+            if (descriptor is DecoratedServiceDescriptor) continue;
 
-        if (originalServiceDescriptor.ImplementationFactory != null)
-            return (TService)originalServiceDescriptor.ImplementationFactory.Invoke(serviceProvider);
+            var keyed = IsKeyed(descriptor);
+            if (!keyed && descriptor.ImplementationInstance is OpenTelemetryServiceClientDecorator) continue;
 
-        if (originalServiceDescriptor.ImplementationType != null)
-            return Activator.CreateInstance(originalServiceDescriptor.ImplementationType) as TService;
+            serviceProvider.GetService<ILoggerFactory>()?
+                .CreateLogger(typeof(DataverseServiceClientTracerProviderBuilderExtensions).FullName!)
+                .LogWarning(
+                    "The {Lifetime} registration of {ServiceType} is not traced, because {Reason}",
+                    descriptor.Lifetime,
+                    descriptor.ServiceType,
+                    keyed
+                        ? "it is a keyed service. Wrap it in an OpenTelemetryServiceClientDecorator yourself."
+                        : "it was added after AddDataverseServiceClientInstrumentation(). Register the service client first.");
+        }
+    }
 
-        return null;
+    static bool IsOrganizationService(ServiceDescriptor descriptor) =>
+        descriptor.ServiceType == typeof(IOrganizationService) ||
+        descriptor.ServiceType == typeof(IOrganizationServiceAsync) ||
+        descriptor.ServiceType == typeof(IOrganizationServiceAsync2);
+
+    // Reflection, because the property only exists since DependencyInjection 8 and we support lower versions
+    static bool IsKeyed(ServiceDescriptor descriptor) =>
+        typeof(ServiceDescriptor).GetProperty("IsKeyedService")?.GetValue(descriptor) is true;
+
+    /// <summary>Marks a registration as decorated.</summary>
+    sealed class DecoratedServiceDescriptor : ServiceDescriptor
+    {
+        public DecoratedServiceDescriptor(Type serviceType, Func<IServiceProvider, object> factory, ServiceLifetime lifetime)
+            : base(serviceType, factory, lifetime)
+        {
+        }
     }
 }

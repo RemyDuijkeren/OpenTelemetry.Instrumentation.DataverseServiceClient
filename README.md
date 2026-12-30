@@ -41,6 +41,10 @@ registers the instrumentation to the `TracerProvider` and tries to replace any r
 `IOrganizationServiceAsync` or `IOrganizationServiceAsync2` by wrapping the service into
 `OpenTelemetryServiceClientDecorator` that will do the actual tracing.
 
+Register the service client before calling `AddDataverseServiceClientInstrumentation()`. Clients that are registered later,
+and keyed services, are not traced. If your application has logging set up, a warning is logged for those when the
+`TracerProvider` is created.
+
 This example also sets up the Console Exporter, which requires adding the
 package [`OpenTelemetry.Exporter.Console`](https://github.com/open-telemetry/opentelemetry-dotnet/tree/main/src/OpenTelemetry.Exporter.Console)
 to the application.
@@ -93,6 +97,19 @@ for more details about each attribute:
 * `error.type`
 * `server.address`
 * `server.port`
+
+Column values in creates and updates, and filter values in FetchXML, are replaced with a `?` in `db.statement`, because
+they can be personal data. Record ids are kept. To record the values as well:
+
+```csharp
+builder.AddDataverseServiceClientInstrumentation(recordStatementValues: true)
+
+// or when you create the decorator manually
+new OpenTelemetryServiceClientDecorator(serviceClient, recordStatementValues: true)
+```
+
+A failed call sets the status of the activity to error, sets `error.type` and adds an `exception` event. The exception
+message is recorded as Dataverse returned it.
 
 Application Insights example:
 

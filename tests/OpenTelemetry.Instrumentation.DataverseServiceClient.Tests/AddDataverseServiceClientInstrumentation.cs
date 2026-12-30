@@ -1,5 +1,6 @@
 ﻿using Microsoft.Xrm.Sdk;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.PowerPlatform.Dataverse.Client;
 using OpenTelemetry.Trace;
 
@@ -241,5 +242,138 @@ public class AddDataverseServiceClientInstrumentation
         orgService.Should().NotBeNull();
         orgService.Should().NotBe(serviceClientStub);
         serviceProvider.GetRequiredService<IOrganizationServiceAsync2>().Should().NotBeSameAs(orgService);
+    }
+
+    [Fact]
+    public void ReplaceWithDecorator_When_TypeHasConstructorDependencies()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddSingleton(Substitute.For<IOrganizationServiceAsync2>());
+        services.AddSingleton<IOrganizationService, ServiceWithDependency>();
+
+        // Act
+        services.AddOpenTelemetry().WithTracing(builder => builder.AddDataverseServiceClientInstrumentation());
+
+        // Assert
+        using var serviceProvider = services.BuildServiceProvider();
+        serviceProvider.GetRequiredService<IOrganizationService>().Should().BeOfType<OpenTelemetryServiceClientDecorator>();
+    }
+
+    [Fact]
+    public void DecorateOnce_When_RegistrationForwardsToAnotherOne()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddSingleton(Substitute.For<IOrganizationServiceAsync2>());
+        services.AddSingleton<IOrganizationService>(sp => sp.GetRequiredService<IOrganizationServiceAsync2>());
+
+        // Act
+        services.AddOpenTelemetry().WithTracing(builder => builder.AddDataverseServiceClientInstrumentation());
+
+        // Assert
+        using var serviceProvider = services.BuildServiceProvider();
+        serviceProvider.GetRequiredService<IOrganizationService>()
+            .Should().BeSameAs(serviceProvider.GetRequiredService<IOrganizationServiceAsync2>());
+    }
+
+    [Fact]
+    public void KeepLastRegistrationWinning_When_ServiceIsRegisteredTwice()
+    {
+        // Arrange
+        var first = Substitute.For<IOrganizationService>();
+        var last = Substitute.For<IOrganizationService>();
+        var services = new ServiceCollection();
+        services.AddSingleton(first);
+        services.AddSingleton(last);
+
+        // Act
+        services.AddOpenTelemetry().WithTracing(builder => builder.AddDataverseServiceClientInstrumentation());
+
+        // Assert
+        using var serviceProvider = services.BuildServiceProvider();
+        var orgService = serviceProvider.GetRequiredService<IOrganizationService>();
+        orgService.Should().BeOfType<OpenTelemetryServiceClientDecorator>();
+        orgService.Delete("account", Guid.Empty);
+        last.Received(1).Delete("account", Guid.Empty);
+        first.DidNotReceive().Delete(Arg.Any<string>(), Arg.Any<Guid>());
+    }
+
+    [Fact]
+    public void KeepKeyedRegistrationAndWarn_When_ServiceIsKeyed()
+    {
+        // Arrange
+        var serviceClientStub = Substitute.For<IOrganizationServiceAsync2>();
+        var logs = new LogCollector();
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(logs));
+        services.AddKeyedSingleton("crm", serviceClientStub);
+
+        // Act
+        services.AddOpenTelemetry().WithTracing(builder => builder.AddDataverseServiceClientInstrumentation());
+
+        // Assert
+        using var serviceProvider = services.BuildServiceProvider();
+        serviceProvider.GetRequiredService<TracerProvider>();
+        serviceProvider.GetRequiredKeyedService<IOrganizationServiceAsync2>("crm").Should().BeSameAs(serviceClientStub);
+        logs.Warnings.Should().ContainSingle().Which.Should().Contain("keyed service");
+    }
+
+    [Fact]
+    public void Warn_When_ServiceIsRegisteredAfterInstrumentation()
+    {
+        // Arrange
+        var logs = new LogCollector();
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(logs));
+
+        // Act
+        services.AddOpenTelemetry().WithTracing(builder => builder.AddDataverseServiceClientInstrumentation());
+        services.AddSingleton(Substitute.For<IOrganizationServiceAsync2>());
+
+        // Assert
+        using var serviceProvider = services.BuildServiceProvider();
+        serviceProvider.GetRequiredService<TracerProvider>();
+        logs.Warnings.Should().ContainSingle().Which.Should().Contain("Register the service client first");
+    }
+
+    [Fact]
+    public void NotWarn_When_AllServicesAreDecorated()
+    {
+        // Arrange
+        var logs = new LogCollector();
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(logs));
+        services.AddSingleton(Substitute.For<IOrganizationServiceAsync2>());
+
+        // Act
+        services.AddOpenTelemetry().WithTracing(builder => builder
+            .AddDataverseServiceClientInstrumentation()
+            .AddDataverseServiceClientInstrumentation());
+        services.AddSingleton<IOrganizationService>(new OpenTelemetryServiceClientDecorator(Substitute.For<IOrganizationService>()));
+
+        // Assert
+        using var serviceProvider = services.BuildServiceProvider();
+        serviceProvider.GetRequiredService<TracerProvider>();
+        logs.Warnings.Should().BeEmpty();
+    }
+
+    class ServiceWithDependency : NullServiceClient
+    {
+        public ServiceWithDependency(IOrganizationServiceAsync2 dependency) => dependency.Should().NotBeNull();
+    }
+
+    sealed class LogCollector : ILoggerProvider, ILogger
+    {
+        public List<string> Warnings { get; } = new();
+        public ILogger CreateLogger(string categoryName) => this;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning) Warnings.Add(formatter(state, exception));
+        }
+
+        public void Dispose() { }
     }
 }
