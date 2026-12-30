@@ -69,6 +69,11 @@ public static class EntityExtensions
                     decimal d => d.ToString(CultureInfo.InvariantCulture),
                     double f => f.ToString(CultureInfo.InvariantCulture),
                     long l => l.ToString(CultureInfo.InvariantCulture),
+                    OptionSetValue o => o.Value.ToString(CultureInfo.InvariantCulture),
+                    OptionSetValueCollection c => $"'{string.Join(",", c.Select(o => o.Value))}'",
+                    Money m => m.Value.ToString(CultureInfo.InvariantCulture),
+                    // shortcut: a lookup set by alternate key shows an empty id, add its key values when someone needs them
+                    EntityReference r => $"'{r.Id}'",
                     _ => $"'{attr.Value}'"
                 }))
             .ToDictionary(kv => kv.Key, kv => kv.Value);

@@ -99,6 +99,31 @@ public class EntityExtensionsTests
     }
 
     [Fact]
+    public void ReturnsRealValues_WhenEntityWithDataverseTypes()
+    {
+        // Arrange
+        var lookupId = Guid.NewGuid();
+        var entity = new Entity("TestEntity", Guid.NewGuid())
+        {
+            Attributes =
+            {
+                ["Choice"] = new OptionSetValue(100000001),
+                ["Choices"] = new OptionSetValueCollection { new(1), new(2) },
+                ["Amount"] = new Money(1234.56m),
+                ["Lookup"] = new EntityReference("account", lookupId)
+            }
+        };
+
+        // Act
+        var insert = entity.ToInsertStatement();
+        var update = entity.ToUpdateStatement();
+
+        // Assert
+        insert.Should().Be($"INSERT INTO testentity (choice, choices, amount, lookup) VALUES (100000001, '1,2', 1234.56, '{lookupId}')");
+        update.Should().Be($"UPDATE testentity SET choice = 100000001, choices = '1,2', amount = 1234.56, lookup = '{lookupId}' WHERE testentityid = '{entity.Id}'");
+    }
+
+    [Fact]
     public void ReturnsUpdateStatementWithoutValues_WhenEntityWithoutAttributes()
     {
         // Arrange
