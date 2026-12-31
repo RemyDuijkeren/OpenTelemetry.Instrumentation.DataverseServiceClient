@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The last registration still wins when a service client is registered more than once
 - Choice, money and lookup columns show their value in the SQL statement, instead of a type name. A lookup also shows its table name
 - Quotes in text values are escaped in the SQL statement
+- Yes/no columns are written as 1 and 0 in the SQL statement, and dates in ISO 8601 format
 
 ### Security
 

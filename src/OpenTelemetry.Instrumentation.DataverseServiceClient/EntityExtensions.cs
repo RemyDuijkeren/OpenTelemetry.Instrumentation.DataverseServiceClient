@@ -64,7 +64,8 @@ public static class EntityExtensions
                 attr.Value switch
                 {
                     null => "NULL",
-                    bool b => b ? "TRUE" : "FALSE",
+                    bool b => b ? "1" : "0",
+                    DateTime t => $"'{t:s}'",
                     int i => i.ToString(CultureInfo.InvariantCulture),
                     decimal d => d.ToString(CultureInfo.InvariantCulture),
                     double f => f.ToString(CultureInfo.InvariantCulture),

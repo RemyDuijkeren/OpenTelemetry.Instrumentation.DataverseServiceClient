@@ -25,7 +25,7 @@ public class EntityExtensionsTests
         var result = entity.ToInsertStatement();
 
         // Assert
-        result.Should().Be($"INSERT INTO testentity (attribute1, attribute2, attribute3, attribute4, attribute5) VALUES ('Value1', 42, 0.5, TRUE, 'Value5')");
+        result.Should().Be($"INSERT INTO testentity (attribute1, attribute2, attribute3, attribute4, attribute5) VALUES ('Value1', 42, 0.5, 1, 'Value5')");
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public class EntityExtensionsTests
         var result = entity.ToUpdateStatement();
 
         // Assert
-        result.Should().Be($"UPDATE testentity SET attribute1 = 'Value1', attribute2 = 42, attribute3 = 0.5, attribute4 = TRUE, attribute5 = 'Value5' WHERE testentityid = '{entity.Id.ToString()}'");
+        result.Should().Be($"UPDATE testentity SET attribute1 = 'Value1', attribute2 = 42, attribute3 = 0.5, attribute4 = 1, attribute5 = 'Value5' WHERE testentityid = '{entity.Id.ToString()}'");
     }
 
     [Fact]
@@ -111,7 +111,9 @@ public class EntityExtensionsTests
                 ["Choices"] = new OptionSetValueCollection { new(1), new(2) },
                 ["Amount"] = new Money(1234.56m),
                 ["Lookup"] = new EntityReference("account", lookupId),
-                ["Text"] = "O'Brien's"
+                ["Text"] = "O'Brien's",
+                ["No"] = false,
+                ["Date"] = new DateTime(2026, 12, 31, 14, 5, 9, DateTimeKind.Utc)
             }
         };
 
@@ -120,8 +122,8 @@ public class EntityExtensionsTests
         var update = entity.ToUpdateStatement();
 
         // Assert
-        insert.Should().Be($"INSERT INTO testentity (choice, choices, amount, lookup, text) VALUES (100000001, '1,2', 1234.56, '{lookupId}' /* account */, 'O''Brien''s')");
-        update.Should().Be($"UPDATE testentity SET choice = 100000001, choices = '1,2', amount = 1234.56, lookup = '{lookupId}' /* account */, text = 'O''Brien''s' WHERE testentityid = '{entity.Id}'");
+        insert.Should().Be($"INSERT INTO testentity (choice, choices, amount, lookup, text, no, date) VALUES (100000001, '1,2', 1234.56, '{lookupId}' /* account */, 'O''Brien''s', 0, '2026-12-31T14:05:09')");
+        update.Should().Be($"UPDATE testentity SET choice = 100000001, choices = '1,2', amount = 1234.56, lookup = '{lookupId}' /* account */, text = 'O''Brien''s', no = 0, date = '2026-12-31T14:05:09' WHERE testentityid = '{entity.Id}'");
     }
 
     [Fact]
