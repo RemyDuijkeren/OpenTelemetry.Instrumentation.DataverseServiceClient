@@ -73,8 +73,8 @@ public static class EntityExtensions
                     OptionSetValueCollection c => $"'{string.Join(",", c.Select(o => o.Value))}'",
                     Money m => m.Value.ToString(CultureInfo.InvariantCulture),
                     // shortcut: a lookup set by alternate key shows an empty id, add its key values when someone needs them
-                    EntityReference r => $"'{r.Id}'",
-                    _ => $"'{attr.Value}'"
+                    EntityReference r => $"'{r.Id}' /* {r.LogicalName?.ToLower()} */",
+                    _ => $"'{attr.Value.ToString()?.Replace("'", "''")}'"
                 }))
             .ToDictionary(kv => kv.Key, kv => kv.Value);
 }

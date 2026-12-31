@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keyed service clients are no longer removed from the service collection
 - Calls are no longer traced twice when one registration forwards to another
 - The last registration still wins when a service client is registered more than once
-- Choice, money and lookup columns show their value in the SQL statement, instead of a type name
+- Choice, money and lookup columns show their value in the SQL statement, instead of a type name. A lookup also shows its table name
+- Quotes in text values are escaped in the SQL statement
 
 ### Security
 

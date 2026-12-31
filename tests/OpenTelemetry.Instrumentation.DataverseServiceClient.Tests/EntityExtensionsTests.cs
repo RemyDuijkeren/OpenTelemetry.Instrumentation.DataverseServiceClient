@@ -110,7 +110,8 @@ public class EntityExtensionsTests
                 ["Choice"] = new OptionSetValue(100000001),
                 ["Choices"] = new OptionSetValueCollection { new(1), new(2) },
                 ["Amount"] = new Money(1234.56m),
-                ["Lookup"] = new EntityReference("account", lookupId)
+                ["Lookup"] = new EntityReference("account", lookupId),
+                ["Text"] = "O'Brien's"
             }
         };
 
@@ -119,8 +120,8 @@ public class EntityExtensionsTests
         var update = entity.ToUpdateStatement();
 
         // Assert
-        insert.Should().Be($"INSERT INTO testentity (choice, choices, amount, lookup) VALUES (100000001, '1,2', 1234.56, '{lookupId}')");
-        update.Should().Be($"UPDATE testentity SET choice = 100000001, choices = '1,2', amount = 1234.56, lookup = '{lookupId}' WHERE testentityid = '{entity.Id}'");
+        insert.Should().Be($"INSERT INTO testentity (choice, choices, amount, lookup, text) VALUES (100000001, '1,2', 1234.56, '{lookupId}' /* account */, 'O''Brien''s')");
+        update.Should().Be($"UPDATE testentity SET choice = 100000001, choices = '1,2', amount = 1234.56, lookup = '{lookupId}' /* account */, text = 'O''Brien''s' WHERE testentityid = '{entity.Id}'");
     }
 
     [Fact]
